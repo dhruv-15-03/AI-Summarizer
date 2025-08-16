@@ -1,103 +1,375 @@
-import Image from "next/image";
+"use client"
 
-export default function Home() {
+import type React from "react"
+
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Textarea } from "@/components/ui/textarea"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Badge } from "@/components/ui/badge"
+import { Upload, FileText, Wand2, Mail, X, Plus } from "lucide-react"
+import { toast } from "sonner"
+
+export default function AISummarizerPage() {
+  const [transcript, setTranscript] = useState("")
+  const [customPrompt, setCustomPrompt] = useState("")
+  const [summary, setSummary] = useState("")
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [isSending, setIsSending] = useState(false)
+  const [recipients, setRecipients] = useState<string[]>([""])
+
+  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (file && file.type === "text/plain") {
+      const reader = new FileReader()
+      reader.onload = (e) => {
+        const content = e.target?.result as string
+        setTranscript(content)
+        toast.success("File uploaded successfully", {
+          description: "Your transcript has been loaded.",
+        })
+      }
+      reader.readAsText(file)
+    } else {
+      toast.error("Invalid file type", {
+        description: "Please upload a .txt file.",
+      })
+    }
+  }
+
+  const generateSummary = async () => {
+    if (!transcript.trim()) {
+      toast.error("No transcript provided", {
+        description: "Please upload a file or paste your transcript.",
+      })
+      return
+    }
+
+    setIsGenerating(true)
+    try {
+      // Use backend API if available, otherwise fall back to client-side
+      const useBackend = process.env.NEXT_PUBLIC_USE_BACKEND === 'true' || process.env.NODE_ENV === 'production'
+      
+      if (useBackend) {
+        // Backend API call
+        const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:5000'
+        const response = await fetch(`${backendUrl}/api/summary/generate`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            transcript,
+            prompt: customPrompt || "Provide a clear and structured summary of the key points.",
+          }),
+        })
+
+        if (!response.ok) {
+          const errorData = await response.json()
+          throw new Error(errorData.error || 'Failed to generate summary')
+        }
+
+        const data = await response.json()
+        setSummary(data.summary)
+      } else {
+        // Client-side processing (development)
+        if (!process.env.NEXT_PUBLIC_GROQ_API_KEY) {
+          toast.error("API key not configured", {
+            description: "Please set your NEXT_PUBLIC_GROQ_API_KEY in .env.local",
+          })
+          return
+        }
+
+        const { generateText } = await import("ai")
+        const { createGroq } = await import("@ai-sdk/groq")
+
+        const groq = createGroq({
+          apiKey: process.env.NEXT_PUBLIC_GROQ_API_KEY,
+        })
+
+        const { text } = await generateText({
+          model: groq("llama-3.3-70b-versatile"),
+          system:
+            "You are an expert at creating clear, structured summaries from transcripts and meeting notes. Focus on extracting key information, decisions, and action items.",
+          prompt: `Please analyze the following transcript and create a summary based on this instruction: "${customPrompt || "Provide a clear and structured summary of the key points."}"
+
+Transcript:
+${transcript}
+
+Please provide a well-structured summary that follows the given instruction.`,
+        })
+
+        setSummary(text)
+      }
+
+      toast.success("Summary generated", {
+        description: "Your AI summary is ready for review.",
+      })
+    } catch (error) {
+      console.error("Error generating summary:", error)
+      toast.error("Error generating summary", {
+        description: error instanceof Error ? error.message : "Please check your configuration and try again.",
+      })
+    } finally {
+      setIsGenerating(false)
+    }
+  }
+
+  const addRecipient = () => {
+    if (recipients.length < 5) {
+      setRecipients([...recipients, ""])
+    }
+  }
+
+  const removeRecipient = (index: number) => {
+    if (recipients.length > 1) {
+      setRecipients(recipients.filter((_, i) => i !== index))
+    }
+  }
+
+  const updateRecipient = (index: number, email: string) => {
+    const newRecipients = [...recipients]
+    newRecipients[index] = email
+    setRecipients(newRecipients)
+  }
+
+  const sendSummary = async () => {
+    const validRecipients = recipients.filter((email) => email.trim() && email.includes("@"))
+
+    if (validRecipients.length === 0) {
+      toast.error("No valid recipients", {
+        description: "Please add at least one valid email address.",
+      })
+      return
+    }
+
+    if (!summary.trim()) {
+      toast.error("No summary to send", {
+        description: "Please generate a summary first.",
+      })
+      return
+    }
+
+    setIsSending(true)
+    try {
+      const useBackend = process.env.NEXT_PUBLIC_USE_BACKEND === 'true' || process.env.NODE_ENV === 'production'
+      const apiUrl = useBackend 
+        ? `${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:5000'}/api/email/send-summary`
+        : "/api/send-summary"
+
+      const response = await fetch(apiUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          summary,
+          recipients: validRecipients,
+        }),
+      })
+
+      if (!response.ok) {
+        const errorData = await response.json()
+        throw new Error(errorData.error || "Failed to send summary"+errorData)
+      }
+
+      toast.success("Summary sent successfully", {
+        description: `Sent to ${validRecipients.length} recipient(s).`,
+      })
+    } catch (error) {
+      console.error("Error sending summary:", error)
+      toast.error("Error sending summary", {
+        description: error instanceof Error ? error.message : "Please try again later.",
+      })
+    } finally {
+      setIsSending(false)
+    }
+  }
+
   return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
-
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+    <div className="min-h-screen bg-background p-4">
+      <div className="max-w-4xl mx-auto space-y-6">
+        {/* Header */}
+        <div className="text-center space-y-2">
+          <h1 className="text-3xl font-bold text-foreground">AI Transcript Summarizer</h1>
+          <p className="text-muted-foreground">
+            Upload your meeting notes or call transcripts and get AI-powered summaries
+          </p>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+
+        {/* Upload Section */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Upload className="h-5 w-5" />
+              Upload Transcript
+            </CardTitle>
+            <CardDescription>Upload a text file or paste your transcript directly</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-center w-full">
+              <label
+                htmlFor="file-upload"
+                className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-border rounded-lg cursor-pointer hover:bg-accent/50 transition-colors"
+              >
+                <div className="flex flex-col items-center justify-center pt-5 pb-6">
+                  <FileText className="w-8 h-8 mb-2 text-muted-foreground" />
+                  <p className="mb-2 text-sm text-muted-foreground">
+                    <span className="font-semibold">Click to upload</span> or drag and drop
+                  </p>
+                  <p className="text-xs text-muted-foreground">TXT files only</p>
+                </div>
+                <input id="file-upload" type="file" accept=".txt" className="hidden" onChange={handleFileUpload} />
+              </label>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="transcript">Or paste your transcript here:</Label>
+              <Textarea
+                id="transcript"
+                placeholder="Paste your meeting notes, call transcript, or any text you want to summarize..."
+                value={transcript}
+                onChange={(e) => setTranscript(e.target.value)}
+                className="min-h-32"
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Custom Prompt Section */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Custom Instructions</CardTitle>
+            <CardDescription>Customize how you want the AI to summarize your content</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              <Label htmlFor="prompt">Summarization prompt (optional):</Label>
+              <Textarea
+                id="prompt"
+                placeholder="e.g., 'Summarize in bullet points for executives' or 'Highlight only action items and deadlines'"
+                value={customPrompt}
+                onChange={(e) => setCustomPrompt(e.target.value)}
+                className="min-h-20"
+              />
+            </div>
+            <div className="flex flex-wrap gap-2 mt-3">
+              <Badge
+                variant="outline"
+                className="cursor-pointer hover:bg-accent"
+                onClick={() => setCustomPrompt("Summarize in bullet points for executives")}
+              >
+                Executive Summary
+              </Badge>
+              <Badge
+                variant="outline"
+                className="cursor-pointer hover:bg-accent"
+                onClick={() => setCustomPrompt("Highlight only action items and deadlines")}
+              >
+                Action Items
+              </Badge>
+              <Badge
+                variant="outline"
+                className="cursor-pointer hover:bg-accent"
+                onClick={() => setCustomPrompt("Create a detailed meeting summary with key decisions and next steps")}
+              >
+                Meeting Summary
+              </Badge>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Generate Button */}
+        <div className="flex justify-center">
+          <Button onClick={generateSummary} disabled={isGenerating || !transcript.trim()} size="lg" className="px-8">
+            {isGenerating ? (
+              <>
+                <Wand2 className="mr-2 h-4 w-4 animate-spin" />
+                Generating Summary...
+              </>
+            ) : (
+              <>
+                <Wand2 className="mr-2 h-4 w-4" />
+                Generate Summary
+              </>
+            )}
+          </Button>
+        </div>
+
+        {/* Summary Section */}
+        {summary && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Generated Summary</CardTitle>
+              <CardDescription>Review and edit your AI-generated summary</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={summary}
+                onChange={(e) => setSummary(e.target.value)}
+                className="min-h-40"
+                placeholder="Your generated summary will appear here..."
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Email Sharing Section */}
+        {summary && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Mail className="h-5 w-5" />
+                Share Summary
+              </CardTitle>
+              <CardDescription>Send the summary to up to 5 recipients via email</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-3">
+                {recipients.map((recipient, index) => (
+                  <div key={index} className="flex gap-2">
+                    <Input
+                      type="email"
+                      placeholder="Enter email address"
+                      value={recipient}
+                      onChange={(e) => updateRecipient(index, e.target.value)}
+                      className="flex-1"
+                    />
+                    {recipients.length > 1 && (
+                      <Button variant="outline" size="icon" onClick={() => removeRecipient(index)}>
+                        <X className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {recipients.length < 5 && (
+                <Button variant="outline" onClick={addRecipient} className="w-full bg-transparent">
+                  <Plus className="mr-2 h-4 w-4" />
+                  Add Recipient ({recipients.length}/5)
+                </Button>
+              )}
+
+              <Button onClick={sendSummary} disabled={isSending} className="w-full">
+                {isSending ? (
+                  <>
+                    <Mail className="mr-2 h-4 w-4 animate-pulse" />
+                    Sending...
+                  </>
+                ) : (
+                  <>
+                    <Mail className="mr-2 h-4 w-4" />
+                    Send Summary
+                  </>
+                )}
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </div>
-  );
+  )
 }
