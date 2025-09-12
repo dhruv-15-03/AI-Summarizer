@@ -172,7 +172,7 @@ Please provide a well-structured summary that follows the given instruction.`,
 
       if (!response.ok) {
         const errorData = await response.json()
-        throw new Error(errorData.error || "Failed to send summary"+errorData)
+        throw new Error(errorData.error || "Failed to send summary")
       }
 
       toast.success("Summary sent successfully", {
